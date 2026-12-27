@@ -143,6 +143,26 @@ class [[eosio::contract]] bls_primitives_tests : public contract{
             check(bls_signature_verify(*reinterpret_cast<const bls_g1*>(pk.data()), *reinterpret_cast<const bls_g2*>(sig.data()), msg_str), "signature verify failed");
         }
 
+        // a second check in the same action: its result must not depend on the first one
+        [[eosio::action]]
+        void verifytwice(const std::vector<char>& pk, const std::vector<char>& sig1, const std::vector<char>& sig2) {
+            check(pk.size() == std::tuple_size<bls_g1>::value, "wrong pk size passed");
+            check(sig1.size() == std::tuple_size<bls_g2>::value && sig2.size() == std::tuple_size<bls_g2>::value, "wrong sig size passed");
+
+            std::string msg_str(msg.begin(), msg.end());
+            check(bls_signature_verify(*reinterpret_cast<const bls_g1*>(pk.data()), *reinterpret_cast<const bls_g2*>(sig1.data()), msg_str), "first signature verify failed");
+            check(bls_signature_verify(*reinterpret_cast<const bls_g1*>(pk.data()), *reinterpret_cast<const bls_g2*>(sig2.data()), msg_str), "second signature verify failed");
+        }
+
+        [[eosio::action]]
+        void poptwice(const std::vector<char>& pk, const std::vector<char>& sig1, const std::vector<char>& sig2) {
+            check(pk.size() == std::tuple_size<bls_g1>::value, "wrong public key size passed");
+            check(sig1.size() == std::tuple_size<bls_g2>::value && sig2.size() == std::tuple_size<bls_g2>::value, "wrong signature size passed");
+
+            check(bls_pop_verify(*reinterpret_cast<const bls_g1*>(pk.data()), *reinterpret_cast<const bls_g2*>(sig1.data())), "first pop verify failed");
+            check(bls_pop_verify(*reinterpret_cast<const bls_g1*>(pk.data()), *reinterpret_cast<const bls_g2*>(sig2.data())), "second pop verify failed");
+        }
+
         [[eosio::action]]
         void verify(const std::string& pk, const std::string& sig, const std::string& msg) {
             check(bls_signature_verify(decode_bls_public_key_to_g1(pk), decode_bls_signature_to_g2(sig), msg), "signature verify failed");

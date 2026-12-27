@@ -366,6 +366,24 @@ namespace detail {
     // fp12::one().toBytesLE(), 576 bytes
     const inline std::vector<uint8_t> GT_ONE = []{ std::vector<uint8_t> r(576, 0); r[0] = 1; return r; }();
 
+    // order of the groups G1 and G2, 32 bytes, little-endian
+    constexpr inline bls_scalar GROUP_ORDER = {'\x01', '\x00', '\x00', '\x00', '\xff', '\xff', '\xff', '\xff',
+                                                '\xfe', '\x5b', '\xfe', '\xff', '\x02', '\xa4', '\xbd', '\x53',
+                                                '\x05', '\xd8', '\xa1', '\x09', '\x08', '\xd8', '\x39', '\x33',
+                                                '\x48', '\x7d', '\x9d', '\x29', '\x53', '\xa7', '\xed', '\x73'};
+
+    // KeyValidate of the BLS signature draft (draft-irtf-cfrg-bls-signature, 2.5): the key is not the point at infinity and it is in the
+    // prime-order group G1, so GROUP_ORDER * key is the point at infinity. The host functions check only that a point is on the curve.
+    // Without this, a key that is infinity or has a small order makes the signature "point at infinity" valid for every message.
+    inline bool g1_key_validate(const bls_g1& key) {
+        const bls_g1 infinity{};
+        if (key == infinity)
+            return false;
+
+        bls_g1 product{};
+        return bls_g1_weighted_sum(&key, &GROUP_ORDER, 1, product) == return_code::success && product == infinity;
+    }
+
     // Construct an extensible-output function based on SHA256
     inline void xmd_sh256(
         char *buf,
@@ -467,6 +485,9 @@ namespace detail {
     inline bool bls_pop_verify(const bls_g1& pubkey, const bls_g2& signature_proof) {
         using namespace detail;
 
+        if (!g1_key_validate(pubkey))
+            return false;
+
         bls_g1 g1_points[2] = {0};
         bls_g2 g2_points[2] = {0};
 
@@ -476,16 +497,22 @@ namespace detail {
         std::memcpy(g1_points[1].data(), pubkey.data(), pubkey.size());
         g2_fromMessage(pubkey, POP_CIPHERSUITE_ID, g2_points[1]);
 
-        bls_gt r;
-        bls_pairing(g1_points, g2_points, 2, r);
+        // bls_pairing returns without writing r when it rejects an operand.
+        bls_gt r{};
+        if (bls_pairing(g1_points, g2_points, 2, r) != 0) {
+            return false;
+        }
 
         return 0 == std::memcmp(r.data(), GT_ONE.data(), GT_ONE.size());
     }
 
     // pubkey and signature are assumed to be in RAW affine little-endian bytes
     inline bool bls_signature_verify(const bls_g1& pubkey, const bls_g2& signature_proof, const std::string& msg) {
-        bls_g1 g1_points[2];
-        bls_g2 g2_points[2];
+        if (!detail::g1_key_validate(pubkey))
+            return false;
+
+        bls_g1 g1_points[2] = {0};
+        bls_g2 g2_points[2] = {0};
 
         std::memcpy(g1_points[0].data(), detail::G1_ONE_NEG.data(), detail::G1_ONE_NEG.size());
         std::memcpy(g2_points[0].data(), signature_proof.data(), signature_proof.size());
@@ -493,8 +520,11 @@ namespace detail {
         std::memcpy(g1_points[1].data(), pubkey.data(), pubkey.size());
         detail::g2_fromMessage(msg, detail::CIPHERSUITE_ID, g2_points[1]);
 
-        bls_gt r;
-        bls_pairing(g1_points, g2_points, 2, r);
+        // bls_pairing returns without writing r when it rejects an operand.
+        bls_gt r{};
+        if (bls_pairing(g1_points, g2_points, 2, r) != 0) {
+            return false;
+        }
 
         return  0 == std::memcmp(r.data(), detail::GT_ONE.data(), detail::GT_ONE.size());
     }
