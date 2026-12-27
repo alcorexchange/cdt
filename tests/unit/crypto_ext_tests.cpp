@@ -97,6 +97,10 @@ EOSIO_TEST_BEGIN(bls_verify_pairing_contract_test)
    intrinsics::set_intrinsic<intrinsics::bls_g2_add>(
       []( const char*, uint32_t, const char*, uint32_t, char*, uint32_t ) -> int32_t { return 0; } );
 
+   // GROUP_ORDER * public key: the point at infinity, all zero bytes, for a good key.
+   intrinsics::set_intrinsic<intrinsics::bls_g1_weighted_sum>(
+      []( const char*, uint32_t, const char*, uint32_t, uint32_t, char* res, uint32_t res_len ) -> int32_t { std::memset( res, 0, res_len ); return 0; } );
+
    // Distinct fills so the stub can tell the operands apart by content, not only by length.
    eosio::bls_g1 pubkey{};
    eosio::bls_g2 proof{};
@@ -158,6 +162,55 @@ EOSIO_TEST_BEGIN(bls_verify_pairing_contract_test)
    CHECK_EQUAL( eosio::bls_signature_verify( pubkey, proof, "message" ), false )
 EOSIO_TEST_END
 
+// Both helpers refuse a public key that is the point at infinity or outside the prime-order group, even if the pairing succeeds.
+EOSIO_TEST_BEGIN(bls_key_validate_test)
+   intrinsics::set_intrinsic<intrinsics::bls_fp_mod>(
+      []( const char*, uint32_t, char*, uint32_t ) -> int32_t { return 0; } );
+   intrinsics::set_intrinsic<intrinsics::bls_g2_map>(
+      []( const char*, uint32_t, char*, uint32_t ) -> int32_t { return 0; } );
+   intrinsics::set_intrinsic<intrinsics::bls_g2_add>(
+      []( const char*, uint32_t, const char*, uint32_t, char*, uint32_t ) -> int32_t { return 0; } );
+   intrinsics::set_intrinsic<intrinsics::bls_pairing>(
+      []( const char*, uint32_t, const char*, uint32_t, uint32_t, char* res, uint32_t ) -> int32_t {
+         std::memcpy( res, eosio::detail::GT_ONE.data(), eosio::detail::GT_ONE.size() );
+         return 0;
+      } );
+
+   char    fill   = 0;   // what the stub writes as GROUP_ORDER * key
+   int32_t result = 0;   // and what it returns
+   bool    operands_ok = false;
+   eosio::bls_g1 pubkey{};
+   const eosio::bls_g2 signature{};
+
+   intrinsics::set_intrinsic<intrinsics::bls_g1_weighted_sum>(
+      [&]( const char* points, uint32_t points_len, const char* scalars, uint32_t scalars_len, uint32_t n, char* res, uint32_t res_len ) -> int32_t {
+         operands_ok = n == 1 && points_len == pubkey.size() && std::memcmp( points, pubkey.data(), points_len ) == 0
+                       && scalars_len == 32 && scalars[0] == 1 && static_cast<uint8_t>( scalars[31] ) == 0x73;
+         std::memset( res, fill, res_len );
+         return result;
+      } );
+
+   // the point at infinity
+   CHECK_EQUAL( eosio::bls_pop_verify( pubkey, signature ), false )
+   CHECK_EQUAL( eosio::bls_signature_verify( pubkey, signature, "message" ), false )
+
+   // in the group
+   pubkey.fill( '\xa5' );
+   CHECK_EQUAL( eosio::bls_pop_verify( pubkey, signature ), true )
+   CHECK_EQUAL( eosio::bls_signature_verify( pubkey, signature, "message" ), true )
+   CHECK_EQUAL( operands_ok, true )
+
+   // outside the group: GROUP_ORDER * key is another point
+   fill = 1;
+   CHECK_EQUAL( eosio::bls_pop_verify( pubkey, signature ), false )
+   CHECK_EQUAL( eosio::bls_signature_verify( pubkey, signature, "message" ), false )
+
+   // not a point of the curve: the host returns an error
+   fill = 0; result = -1;
+   CHECK_EQUAL( eosio::bls_pop_verify( pubkey, signature ), false )
+   CHECK_EQUAL( eosio::bls_signature_verify( pubkey, signature, "message" ), false )
+EOSIO_TEST_END
+
 int main(int argc, char* argv[]) {
    bool verbose = false;
    if( argc >= 2 && std::strcmp( argv[1], "-v" ) == 0 ) {
@@ -170,6 +223,7 @@ int main(int argc, char* argv[]) {
    EOSIO_TEST(g2_point_test)
    EOSIO_TEST(bigint_test)
    EOSIO_TEST(bls_verify_pairing_contract_test)
+   EOSIO_TEST(bls_key_validate_test)
 
    return has_failed();
 }

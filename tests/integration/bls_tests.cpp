@@ -140,4 +140,36 @@ BOOST_FIXTURE_TEST_CASE( sig_pop_verify_test, bls_primitives_tester ) try {
       ("sig", "SIG_BLS_RrwvP79LxfahskX-ceZpbgrJ1aUkSSIzE2sMFj0twuhK8QwjcGMvT2tZ_-QMHvAV83tWZYOs7SEvoyteCKGD_Tk6YySkw1HONgvVeNWM8ZwuNgonOHkegNNPIXSIvWMTczfkg2lEtEh-ngBa5t9-4CvZ6aOjg29XPVvu6dimzHix-9E0M53YkWZ-gW5GDkkOLoN2FMxjXaELmhuI64xSeSlcWLFfZa6TMVTctBFWsHDXm1ZMkURoB83dokKHEi4OQTbJtg"));
 } FC_LOG_AND_RETHROW()
 
+// bls_pairing fails on a signature that is not a point of the curve and leaves its output as it was. After a valid check in
+// the same action that output could still hold the good result, so the helpers have to look at the return code.
+BOOST_FIXTURE_TEST_CASE( invalid_point_after_valid_check_test, bls_primitives_tester ) try {
+   const std::string pk      = "c27efc440ed89d739ff80f1c7178d4672d5f71e8c8926a85785d0f84074e79c1662c522fdbd6fcaebd640d816dea6c0dc36c5d7e7a297afc960369e306d845fcad0e5fe2a88c0d3bbe854d4f9e3e6365c9c1003662f0e81b35fd9c6a11d0a10c";
+   const std::string sig     = "e13a38c18dfad440a9af8d720bfb9ce0f388a25a5789a8cdc34b87204fe29db5cc16658a5d9f4fa4a7cc16b8ef8d2d0d1a5984e6b69ca228692f1920e9340f149024b4d856711656f11bb1e0c7d081e5bb80692638a9bace2d8f4d796b4887129c59fbb7901997cbbb681f709291a45315979f55b719dfc8757d3a878cf01e4a48a0e6647b837d0ea8aea5d41e121b0dd37fa20007aef4f51740d846cc8d6ab151dbd88964e7d19890a500d5537be81b881451b75f928a66f546441d45028603";
+   const std::string pop_pk  = "3b08e73bbda9c3eff597fc60fbb1bd8c81af3659024f62829082438ef52a02a71f99658087ea58108e12543c08980a0f1950c7f3085ab4b49e3137e8d35adfcbed616dd37cd011435e940a74f53f99ab1d1fd220a089d4e8517df0267ecb0802";
+   const std::string pop_sig = "3a1e5689abddbd0ed54c48c88dcef7ac9bba70abdd7a8e965fb807a188cfc8a7e21ca5c9ecc58df7681d158cc6aced13d50bbe35a5aa7848c32a290b096e1f7a61b2817660bd6e6d5686180a1c00716d47ee996ced081fdb6c4417d6cc8dbd06f26f037331c1b4703e94454374ba04e71fb7571159299b9020c124e9ecee777c2b5c16a51ca883b716082fdf2e6c150551a82eaca5efaf761053d6998a439cc696366fe82eb93f19aac34893610698b37d11f0d608fdc1befc50a7e565ea4813";
+   auto not_a_point = [](std::string s) { s[0] = s[0] == '0' ? '1' : '0'; return s; };
+
+   push_action("eosio"_n, "verifytwice"_n, "test"_n, mvo()("pk", pk)("sig1", sig)("sig2", sig));
+   BOOST_CHECK_EXCEPTION( push_action("eosio"_n, "verifytwice"_n, "test"_n, mvo()("pk", pk)("sig1", sig)("sig2", not_a_point(sig))),
+                          eosio_assert_message_exception, eosio_assert_message_is("second signature verify failed") );
+   BOOST_CHECK_EXCEPTION( push_action("eosio"_n, "verifytwice"_n, "test"_n, mvo()("pk", pk)("sig1", not_a_point(sig))("sig2", sig)),
+                          eosio_assert_message_exception, eosio_assert_message_is("first signature verify failed") );
+
+   push_action("eosio"_n, "poptwice"_n, "test"_n, mvo()("pk", pop_pk)("sig1", pop_sig)("sig2", pop_sig));
+   BOOST_CHECK_EXCEPTION( push_action("eosio"_n, "poptwice"_n, "test"_n, mvo()("pk", pop_pk)("sig1", pop_sig)("sig2", not_a_point(pop_sig))),
+                          eosio_assert_message_exception, eosio_assert_message_is("second pop verify failed") );
+} FC_LOG_AND_RETHROW()
+
+// A public key that is the point at infinity or has a small order would make the signature "point at infinity" valid for every message.
+BOOST_FIXTURE_TEST_CASE( weak_public_key_test, bls_primitives_tester ) try {
+   const std::string infinity_g1( 192, '0' ), infinity_g2( 384, '0' );
+   const std::string order_3 = std::string( 96, '0' ) + "02" + std::string( 94, '0' );   // (0, 2) is on the curve y^2 = x^3 + 4 and has order 3
+   for( const auto& pk : { infinity_g1, order_3 } ) {
+      BOOST_CHECK_EXCEPTION( push_action("eosio"_n, "verifyraw"_n, "test"_n, mvo()("pk", pk)("sig", infinity_g2)),
+                             eosio_assert_message_exception, eosio_assert_message_is("signature verify failed") );
+      BOOST_CHECK_EXCEPTION( push_action("eosio"_n, "popverifyraw"_n, "test"_n, mvo()("pk", pk)("sig", infinity_g2)),
+                             eosio_assert_message_exception, eosio_assert_message_is("raw pop verify failed") );
+   }
+} FC_LOG_AND_RETHROW()
+
 BOOST_AUTO_TEST_SUITE_END()
